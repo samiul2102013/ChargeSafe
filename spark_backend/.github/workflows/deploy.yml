@@ -1,0 +1,55 @@
+name: Deploy SPARK Backend
+
+on:
+  push:
+    branches: [main, master, auth]
+  pull_request:
+    branches: [main, master]
+
+env:
+  DEPLOY_PATH: /home/tamiz/web/spark.kodevio.com/code/backend
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          cd spark_backend
+          pip install -q black ruff mypy
+      - name: Check formatting
+        run: cd spark_backend && black --check .
+      - name: Lint
+        run: cd spark_backend && ruff check .
+      - name: Type check
+        run: cd spark_backend && mypy . || true
+
+  deploy:
+    needs: lint
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to VPS via SSH
+        uses: appleboy/ssh-action@v1.1.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          script: |
+            set -e
+            cd ${{ env.DEPLOY_PATH }}
+            git fetch origin
+            git checkout main
+            git pull origin main
+            cd spark_backend
+            [ -f .env ] || cp .env.example .env
+            docker compose up -d --build --remove-orphans
+            docker image prune -f --filter "until=24h"
+            echo "Deployment completed at $(date)"
+            echo "Triggered by commit ${{ github.sha }}"
